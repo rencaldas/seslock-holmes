@@ -1,0 +1,32 @@
+-- Corrige o timeout intermitente/recorrente dos links de dashboard
+-- compartilhados (/share/:token).
+--
+-- SINTOMA: get_shared_dashboard (migration 20260802120000) falha com
+-- "canceling statement due to statement timeout" (Postgres 57014) ao ser
+-- chamada por um visitante anônimo — mesmo quando o token, a expiração e a
+-- revogação estão todos corretos. O mesmo relatório, com os mesmos filtros,
+-- funciona normalmente para um admin autenticado navegando o Overview.
+--
+-- CAUSA: a migration 20260801180000 corrigiu o colapso de performance de
+-- overview_analytics/overview_events e formalizou o orçamento de latência do
+-- papel `authenticated` em `alter role authenticated set statement_timeout =
+-- '8s'`. Só que get_shared_dashboard é executada pelo papel `anon` — é assim
+-- que um visitante sem login e sem sessão consegue abrir o link — e o `anon`
+-- nunca recebeu o mesmo ajuste. Ele ficou no default da plataforma, medido
+-- empiricamente em ~3,1s para a consulta de um link real em produção,
+-- consistente em 100% das tentativas (não é intermitente: com os dados
+-- atuais, aquele link específico SEMPRE estoura).
+--
+-- SECURITY DEFINER não protege disso: get_shared_dashboard eleva privilégio
+-- (consegue ler aws_sns ignorando RLS), mas statement_timeout é um GUC da
+-- SESSÃO de quem chamou, não da função — continua valendo o limite do `anon`
+-- durante toda a execução, inclusive dentro da função DEFINER.
+--
+-- Por que 8s (igual ao `authenticated`) e não mais: get_shared_dashboard é a
+-- MESMA consulta de sempre, só que atrás de um token — não há razão para um
+-- visitante público ter um orçamento de latência diferente de um admin
+-- logado. Ver o comentário de 20260801180000 sobre por que 8s (e não 30s) é o
+-- valor certo: uma consulta que passe disso no caminho normal do usuário é
+-- sintoma de regressão, e deve falhar alto em vez de degradar em silêncio —
+-- vale para o `anon` tanto quanto para o `authenticated`.
+alter role anon set statement_timeout = '8s';
