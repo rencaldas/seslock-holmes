@@ -49,8 +49,13 @@ jobs:
             "https://seslock-holmes.vercel.app/api/send-scheduled-reports" \
             -H "Authorization: Bearer ${CRON_SECRET}")
 
+          # Só o status e a contagem: o corpo da resposta lista os ids dos
+          # agendamentos e as mensagens de erro de produção, e o log de um
+          # workflow é legível por quem lê o repositório.
           echo "HTTP status: ${status}"
-          cat /tmp/response.json
+          processed=$(grep -o '"processed":[0-9]*' /tmp/response.json || true)
+          echo "Result: ${processed:-unavailable}"
+          rm -f /tmp/response.json
 
           if [ "$status" -ge 400 ]; then
             echo "::error::send-scheduled-reports returned HTTP ${status}"
