@@ -47,6 +47,9 @@ drop policy if exists "Anon can manage report schedules" on public.report_schedu
 -- são criadas por um administrador, então o conjunto de quem tem acesso é
 -- controlado fora da RLS. O linter do Supabase sinaliza esta policy como
 -- permissiva; é o modelo pretendido, não um descuido.
+-- drop if exists: desde 2026-12-10 a SQL portátil (20260730120000) já cria
+-- esta mesma policy, então uma instalação nova a encontra pronta aqui.
+drop policy if exists "Authenticated can manage report schedules" on public.report_schedules;
 create policy "Authenticated can manage report schedules"
   on public.report_schedules
   for all
@@ -56,6 +59,7 @@ create policy "Authenticated can manage report schedules"
 
 drop policy if exists "Anon can read report schedule runs" on public.report_schedule_runs;
 
+drop policy if exists "Authenticated can read report schedule runs" on public.report_schedule_runs;
 create policy "Authenticated can read report schedule runs"
   on public.report_schedule_runs
   for select

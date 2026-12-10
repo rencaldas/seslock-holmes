@@ -20,8 +20,27 @@
 -- Automatic sending (the cron) and "force run" still work as before, since
 -- both already use the service_role key, which bypasses RLS entirely.
 
-drop policy if exists "Anon can manage report schedules" on public.report_schedules;
-drop policy if exists "Anon can read report schedule runs" on public.report_schedule_runs;
+-- Every policy that includes anon (or public, which covers anon), whatever
+-- its name: dropping only the two known names left any other anon policy in
+-- place (security audit 2026-12-10, H-004).
+do $$
+declare
+  p record;
+begin
+  for p in
+    select tablename, policyname
+    from pg_policies
+    where schemaname = 'public'
+      and tablename in ('report_schedules', 'report_schedule_runs')
+      and (roles && array['anon', 'public']::name[])
+  loop
+    execute format('drop policy %I on public.%I', p.policyname, p.tablename);
+  end loop;
+end
+$$;
+
+revoke all on public.report_schedules from anon;
+revoke all on public.report_schedule_runs from anon;
 
 -- No replacement policies: RLS with zero policies denies every role except
 -- service_role.
