@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n/use-i18n";
 import { useSupabase } from "@/lib/supabase/context";
 import { generateShareToken } from "@/lib/dashboard-shares/token";
-import { buildShareUrl } from "@/lib/dashboard-shares/link";
+import { assertShareableKey, buildShareUrl } from "@/lib/dashboard-shares/link";
 import { regenerateDashboardShareToken } from "@/lib/dashboard-shares/queries";
 import type { DashboardShare } from "@/lib/dashboard-shares/types";
 
@@ -19,6 +19,7 @@ export function RegenerateLinkDialog({ share, onClose }: { share: DashboardShare
 
   const regenerateMutation = useMutation({
     mutationFn: async () => {
+      assertShareableKey(supabase.anonKey ?? "");
       const token = generateShareToken();
       await regenerateDashboardShareToken(supabase.client!, share.id, token);
 
