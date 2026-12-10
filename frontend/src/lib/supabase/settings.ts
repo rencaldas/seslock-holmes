@@ -117,6 +117,29 @@ export function saveSupabaseSettings(settings: SupabaseSettings) {
   window.dispatchEvent(new CustomEvent(SUPABASE_SETTINGS_UPDATED_EVENT));
 }
 
+// Sign-out must also end the admin token: it unlocks service-role schedule
+// management through /api, so leaving it in localStorage after logout kept
+// that power in the browser for whoever used it next.
+export function clearAdminToken() {
+  if (!isBrowser()) {
+    return;
+  }
+
+  const raw = window.localStorage.getItem(SUPABASE_SETTINGS_STORAGE_KEY);
+  if (!raw) return;
+
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!("adminToken" in parsed)) return;
+    delete parsed.adminToken;
+    window.localStorage.setItem(SUPABASE_SETTINGS_STORAGE_KEY, JSON.stringify(parsed));
+  } catch {
+    return;
+  }
+
+  window.dispatchEvent(new CustomEvent(SUPABASE_SETTINGS_UPDATED_EVENT));
+}
+
 export function clearSupabaseSettings() {
   if (!isBrowser()) {
     return;
