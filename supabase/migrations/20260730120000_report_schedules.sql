@@ -145,22 +145,31 @@ create trigger report_schedules_before_write
 alter table public.report_schedules enable row level security;
 alter table public.report_schedule_runs enable row level security;
 
--- Same open trust model as the rest of the app (no user login; the anon key
--- itself is the access boundary) — schedules are managed straight from the
--- browser, so anon needs full CRUD here. Run history is anon-readable so the
--- "Scheduled reports" page can show it, but only the edge function (using the
--- service role key, which bypasses RLS) ever writes a run row.
+-- Schedules are managed straight from the browser, by a LOGGED-IN user. This
+-- used to be `to anon` ("the anon key itself is the access boundary"), but the
+-- anon key is public: it ships in the JS bundle and in the `key` parameter of
+-- every dashboard share link, so `anon` meant "anyone holding a share link"
+-- could read recipient emails and create, edit or delete schedules (security
+-- audit 2026-12-10, F-9976f47a8b). This SQL is the portable one the setup
+-- panel tells people to paste into ANY project, so it must be safe alone.
+-- Only the cron/force-run path (service role key, bypasses RLS) ever writes a
+-- run row. 20260814090000 later narrows writes to managers.
 drop policy if exists "Anon can manage report schedules" on public.report_schedules;
-create policy "Anon can manage report schedules"
+drop policy if exists "Authenticated can manage report schedules" on public.report_schedules;
+create policy "Authenticated can manage report schedules"
   on public.report_schedules
   for all
-  to anon
+  to authenticated
   using (true)
   with check (true);
 
 drop policy if exists "Anon can read report schedule runs" on public.report_schedule_runs;
-create policy "Anon can read report schedule runs"
+drop policy if exists "Authenticated can read report schedule runs" on public.report_schedule_runs;
+create policy "Authenticated can read report schedule runs"
   on public.report_schedule_runs
   for select
-  to anon
+  to authenticated
   using (true);
+
+revoke all on public.report_schedules from anon;
+revoke all on public.report_schedule_runs from anon;

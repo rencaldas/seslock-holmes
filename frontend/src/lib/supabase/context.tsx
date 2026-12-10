@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
+import { useQueryClient } from "@tanstack/react-query";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { getSupabaseEnv } from "@/lib/env";
 import { AUTH_REQUIRED_EVENT } from "@/lib/supabase/auth";
@@ -41,6 +42,7 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
   const [, setRevision] = useState(0);
   const [session, setSession] = useState<Session | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
+  const queryClient = useQueryClient();
   const env = getSupabaseEnv();
   const client = getSupabaseClient();
 
@@ -76,15 +78,21 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
     // onAuthStateChange dispara logo de cara com a sessão restaurada do
     // storage, então ele cobre tanto a leitura inicial quanto login, logout e
     // renovação de token — não é preciso um getSession() separado.
-    const { data } = client.auth.onAuthStateChange((_event, nextSession) => {
+    const { data } = client.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
       if (nextSession) {
         setAuthRequired(false);
       }
+      if (event === "SIGNED_OUT") {
+        // Sem isto, os dados da sessão anterior continuavam no cache e na
+        // tela para quem usasse o navegador depois do logout.
+        queryClient.clear();
+        setAuthRequired(true);
+      }
     });
 
     return () => data.subscription.unsubscribe();
-  }, [client]);
+  }, [client, queryClient]);
 
   const localSettings = loadSupabaseSettings();
   const hasOwnOverride = Boolean(localSettings?.url && localSettings?.anonKey);

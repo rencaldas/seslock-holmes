@@ -6,6 +6,18 @@ import { validateSupabaseCredentials } from "./validate";
 const VALID_URL = "https://lvmqnxompwxbfkabbftq.supabase.co";
 const VALID_KEY = "sb_publishable_72TOER8HurEYdg63XkyE2A_5eACiAKl";
 
+function b64url(value: string) {
+  return btoa(value).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function jwtWithPayload(payload: Record<string, unknown>) {
+  return `${b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }))}.${b64url(JSON.stringify(payload))}.signature`;
+}
+
+function jwtWithRole(role: string) {
+  return jwtWithPayload({ iss: "supabase", ref: "lvmqnxompwxbfkabbftq", role });
+}
+
 describe("validateSupabaseCredentials", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -67,6 +79,31 @@ describe("validateSupabaseCredentials", () => {
     );
 
     const result = await validateSupabaseCredentials(VALID_URL, VALID_KEY);
+
+    expect(result).toEqual({ valid: true });
+  });
+
+  it.each([
+    // Montada em partes: uma chave sb_secret_ literal (mesmo falsa) é
+    // bloqueada pela proteção de segredos do GitHub no push.
+    ["an sb_secret_ key", ["sb", "secret", "fakeFakeFakeFakeFake0000"].join("_")],
+    ["a service_role JWT", jwtWithRole("service_role")],
+    ["a JWT with no role", jwtWithPayload({ iss: "supabase" })],
+    ["a JWT whose payload is not JSON", `${b64url("{}")}.${b64url("not json")}.sig`],
+  ])("rejects %s before any network call", async (_label, key) => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const result = await validateSupabaseCredentials(VALID_URL, key);
+
+    expect(result).toEqual({ valid: false, errorCode: "invalidKey" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("accepts a legacy anon JWT", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 200 })));
+
+    const result = await validateSupabaseCredentials(VALID_URL, jwtWithRole("anon"));
 
     expect(result).toEqual({ valid: true });
   });

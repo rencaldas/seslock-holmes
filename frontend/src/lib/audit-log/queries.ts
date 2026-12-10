@@ -43,23 +43,10 @@ export async function checkAuditLogConfigured(client: SupabaseClient): Promise<b
   return true;
 }
 
-// Non-fatal de propósito — ver docs/SECURITY.md#log-de-auditoria-e-origem-do-ator.
-export async function recordAuditEvent(
-  client: SupabaseClient,
-  event: { action: string; resourceType: string; resourceId?: string; metadata?: Record<string, unknown> },
-): Promise<void> {
-  try {
-    const { error } = await client.rpc("record_audit_event", {
-      p_action: event.action,
-      p_resource_type: event.resourceType,
-      p_resource_id: event.resourceId ?? null,
-      p_metadata: event.metadata ?? {},
-    });
-    if (error) throw error;
-  } catch (recordError) {
-    console.error("recordAuditEvent: failed to write audit log", recordError);
-  }
-}
+// Não existe mais gravação de audit pelo navegador: as escritas de
+// report_schedules e dashboard_shares feitas por um usuário logado são
+// registradas por trigger no banco (migration 20261210120000), e o caminho
+// service-role usa record-server.ts.
 
 export async function listAuditLog(client: SupabaseClient, options: { limit?: number } = {}): Promise<AuditLogEntry[]> {
   const { data, error } = await client

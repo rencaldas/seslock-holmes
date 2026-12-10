@@ -9,7 +9,7 @@ import { EmptyState } from "@/components/states/empty-state";
 import { useI18n } from "@/lib/i18n/use-i18n";
 import { useSupabase } from "@/lib/supabase/context";
 import { generateShareToken } from "@/lib/dashboard-shares/token";
-import { buildShareUrl } from "@/lib/dashboard-shares/link";
+import { assertShareableKey, buildShareUrl } from "@/lib/dashboard-shares/link";
 import { checkDashboardSharesConfigured, createDashboardShare } from "@/lib/dashboard-shares/queries";
 import type { DashboardShareExpiryOption, DashboardShareFilters } from "@/lib/dashboard-shares/types";
 import type { OverviewSearchFilters } from "@/lib/overview/overview-search-params";
@@ -61,6 +61,7 @@ export function ShareDialog({ filters, onClose }: { filters: OverviewSearchFilte
 
   const createMutation = useMutation({
     mutationFn: async () => {
+      assertShareableKey(supabase.anonKey ?? "");
       const token = generateShareToken();
       await createDashboardShare(supabase.client!, {
         token,
