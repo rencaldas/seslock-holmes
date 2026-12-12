@@ -22,8 +22,8 @@ Ver também [ARCHITECTURE.md](./ARCHITECTURE.md) para como as peças se encaixam
 
 Toda decisão de acesso que importa é aplicada por Row Level Security no Postgres — nunca pelo frontend. Isso vale para três camadas independentes:
 
-1. **Leitura de eventos SES** (`aws_sns`): a policy exige o papel `authenticated`.
-2. **RBAC leve** (viewer/manager, migration `20260814090000`): controla quem pode escrever em `report_schedules` e `dashboard_shares`.
+1. **Leitura** (`aws_sns`, `report_schedules`, `report_schedule_runs`, `dashboard_shares`, `audit_log`): exige ser **membro** — ter uma linha em `user_roles` (`public.is_member()`, migration `20261210120000`). Ter uma conta no Supabase Auth não basta: uma conta nova não lê nada até alguém lhe dar um papel (`insert into public.user_roles (user_id, role) values ('<uuid>', 'viewer')`). Um usuário apagado perde a linha em cascata, e com ela o acesso, mesmo com um JWT ainda válido.
+2. **RBAC leve** (viewer/manager, migration `20260814090000`): controla quem pode escrever em `report_schedules` e `dashboard_shares`. Quando um manager é removido ou rebaixado, os agendamentos que ele criou são pausados e os links que ele criou param de abrir (migration `20261210120000`).
 3. **Escopo do projeto padrão**: `report_schedules` bloqueia o papel `anon` por completo no projeto padrão desta implantação (migration `20260730140000`), forçando o CRUD via `/api/schedules.ts` com `ADMIN_API_TOKEN` — ver [Tokens de administração e cron](#tokens-de-administração-e-cron).
 
 O hook `useUserRole` (`frontend/src/lib/user-roles/use-user-role.ts`) e a checagem `canShare` em `frontend/src/components/shell/topbar.tsx` são **só UX** — escondem botões que, sem a RLS correspondente, dariam 403. **Nunca** decida se uma operação é seguros com base nesses valores do lado do cliente; eles existem para não mostrar uma ação que o servidor recusaria, não para proteger nada.
@@ -69,7 +69,8 @@ A lição sobrevive ao arquivo apagado: **uma comparação em tempo constante s�
 
 `frontend/src/components/states/login-state.tsx` só aparece quando uma consulta é recusada por permissão e ainda não há sessão — não é a porta de entrada do app (quem usa RLS aberta nunca a vê). Duas escolhas deliberadas:
 
-- **Não existe link de "criar conta".** O cadastro público fica desabilitado no painel do Supabase; se estivesse aberto, exigir o papel `authenticated` não protegeria nada, já que qualquer pessoa criaria uma conta e voltaria a ler tudo. Contas são criadas por um administrador.
+- **Não existe link de "criar conta".** O cadastro público fica desabilitado no painel do Supabase. Desde a migration `20261210120000` uma conta criada por cadastro aberto também não lê nada sem uma linha em `user_roles`, mas mantenha o cadastro desligado mesmo assim: são duas barreiras, não uma. Contas são criadas por um administrador.
+- **Logout encerra tudo deste navegador.** `signOut` apaga o `ADMIN_API_TOKEN` salvo em Configurações, e o `SupabaseProvider` limpa o cache do React Query e volta a pedir login no evento `SIGNED_OUT`.
 - **A mensagem de erro nunca distingue "e-mail não existe" de "senha errada"** — as duas mostram o mesmo texto genérico. Distinguir os dois casos entregaria, a quem tentasse, quais endereços têm conta cadastrada (enumeração de usuários).
 
 Em caso de sucesso, o próprio componente não faz nada: `onAuthStateChange` em `SupabaseProvider` (`frontend/src/lib/supabase/context.tsx`) recebe a sessão, zera `authRequired`, e a árvore volta a renderizar o dashboard normalmente.
@@ -83,7 +84,10 @@ Modelo de token (`frontend/src/lib/dashboard-shares/token.ts`):
 - A função `get_shared_dashboard` (migration `20260802120000`) refaz o mesmo hash com `pgcrypto.digest()` do lado do servidor para comparar.
 - **Regenerar** um link (`regenerateDashboardShareToken`) gera um hash novo para a mesma linha (mantendo nome/filtros/validade) e invalida o token antigo imediatamente — é a única forma de recuperação de "perdi o link", equivalente a um "esqueci minha senha".
 
-**A URL do link carrega a URL e a chave anon do projeto Supabase de origem como query params.** Isso não é uma exposição nova: quem abre `/share/:token` não tem Configurações salvas nem sessão, então precisa saber a qual projeto se conectar antes de chamar `get_shared_dashboard`. A chave anon é feita para rodar no navegador — a segurança real está na RLS do banco e na validação do próprio token, não em esconder a chave anon (que já é o mesmo valor presente no bundle público do projeto padrão, ou no `localStorage` de quem configurou um projeto próprio).
+- **Um link vale enquanto o criador for manager.** `get_shared_dashboard` devolve `revoked` quando `created_by` não é mais manager, e apagar o criador revoga o link. Links criados antes da migration `20261210120000` não têm criador registrado: receberam no máximo 30 dias de validade a partir dela.
+- **Revogar e regenerar falham alto.** Um UPDATE que a RLS filtra para 0 linhas não dá erro no PostgREST; `revokeDashboardShare` e `regenerateDashboardShareToken` checam as linhas devolvidas e lançam `ShareNotUpdatedError`, em vez de mostrar sucesso com o link antigo ainda valendo.
+
+**A URL do link carrega a URL e a chave anon do projeto Supabase de origem como query params.** Isso vale **só para a chave anon/publishable**: `isPlausibleSupabaseKey` recusa `sb_secret_` e JWTs cujo `role` não é `anon`, e `assertShareableKey` impede montar um link com uma chave privilegiada. Nunca relaxe essas duas checagens — uma chave service_role na URL daria acesso total ao banco a quem recebesse o link. Com a chave anon, não é uma exposição nova: quem abre `/share/:token` não tem Configurações salvas nem sessão, então precisa saber a qual projeto se conectar antes de chamar `get_shared_dashboard`. A chave anon é feita para rodar no navegador — a segurança real está na RLS do banco e na validação do próprio token, não em esconder a chave anon (que já é o mesmo valor presente no bundle público do projeto padrão, ou no `localStorage` de quem configurou um projeto próprio).
 
 Por padrão, a **lista de atividade recente fica desligada** num link novo (opt-in por link) porque ela expõe o e-mail do destinatário — o criador do link decide explicitamente se quer incluí-la.
 
@@ -91,12 +95,12 @@ Por padrão, a **lista de atividade recente fica desligada** num link novo (opt-
 
 O ator de uma entrada de auditoria **nunca** vem de um valor enviado pelo cliente:
 
-- No caminho direto-Supabase, a RPC `record_audit_event` resolve o ator a partir do JWT da própria sessão (`auth.uid()`/e-mail).
+- No caminho direto-Supabase, o **banco** grava o registro: os triggers `report_schedules_audit` e `dashboard_shares_audit` (função `audit_browser_write`, migration `20261210120000`) registram cada escrita de um usuário logado, com o ator resolvido do JWT (`auth.uid()`/e-mail). O navegador não chama mais nada para isso e o `authenticated` não tem mais `EXECUTE` em `record_audit_event` — antes, o cliente podia simplesmente não registrar a própria ação, ou registrar o conteúdo que quisesse.
 - No caminho servidor (cron, "forçar agora"), `recordAuditEventFromServer` identifica o ator como `"cron"` ou como o administrador que disparou a ação manual — nunca a partir de um campo arbitrário do corpo da requisição.
 
 O metadado de uma ação sobre agendamento **nunca inclui a lista de destinatários** (`recipients`) — apenas a contagem (`recipientCount`). Isso é uma decisão de privacidade documentada na migration `20260814100000_audit_log.sql`, não uma omissão acidental.
 
-Gravar uma entrada de auditoria é **non-fatal por design**: uma falha ao registrar (por exemplo, um projeto self-hosted que ainda não aplicou a migration do audit log) nunca pode transformar uma ação real bem-sucedida — criar um agendamento, enviar um relatório, revogar um link — em uma falha reportada ao usuário.
+No caminho direto-Supabase isso mudou com os triggers: o registro roda na mesma transação da escrita, então ele não pode ser pulado — e, se falhar, a escrita também falha. No caminho servidor, gravar uma entrada de auditoria continua **non-fatal por design**: uma falha ao registrar (por exemplo, um projeto self-hosted que ainda não aplicou a migration do audit log) nunca pode transformar uma ação real bem-sucedida — criar um agendamento, enviar um relatório, revogar um link — em uma falha reportada ao usuário.
 
 ## Guarda contra open redirect (navigation safety)
 

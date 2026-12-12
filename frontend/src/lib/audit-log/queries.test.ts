@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { checkAuditLogConfigured, listAuditLog, recordAuditEvent } from "./queries";
+import { checkAuditLogConfigured, listAuditLog } from "./queries";
 
 describe("checkAuditLogConfigured", () => {
   it("returns false when the table does not exist yet", async () => {
@@ -73,34 +73,5 @@ describe("listAuditLog", () => {
         createdAt: "2026-01-01T00:00:00.000Z",
       },
     ]);
-  });
-});
-
-describe("recordAuditEvent", () => {
-  it("calls the RPC with the expected params", async () => {
-    const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
-    const client = { rpc } as unknown as SupabaseClient;
-
-    await recordAuditEvent(client, { action: "schedule.created", resourceType: "report_schedule", resourceId: "sched-1" });
-
-    expect(rpc).toHaveBeenCalledWith("record_audit_event", {
-      p_action: "schedule.created",
-      p_resource_type: "report_schedule",
-      p_resource_id: "sched-1",
-      p_metadata: {},
-    });
-  });
-
-  it("never throws when the RPC fails (non-fatal by design)", async () => {
-    const rpc = vi.fn().mockResolvedValue({ data: null, error: { code: "PGRST202", message: "not found" } });
-    const client = { rpc } as unknown as SupabaseClient;
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    await expect(
-      recordAuditEvent(client, { action: "schedule.created", resourceType: "report_schedule" }),
-    ).resolves.toBeUndefined();
-
-    expect(consoleError).toHaveBeenCalled();
-    consoleError.mockRestore();
   });
 });

@@ -824,7 +824,11 @@ export async function runDueSchedules(client: SupabaseClient, credentials: Gmail
 
   if (error) throw error;
 
-  async function claimSchedule(schedule: ReportScheduleRow) {
+  // Returns the row as it is at claim time (or null when it was not claimed).
+  // The run must use this fresh row, not the one read by the "due" query
+  // above: a schedule paused or edited between the two reads would otherwise
+  // still be sent — and to the recipient list from before the edit.
+  async function claimSchedule(schedule: ReportScheduleRow): Promise<ReportScheduleRow | null> {
     // Simple guard against overlapping cron ticks processing the same
     // schedule twice: push next_run_at forward before doing the (slower)
     // real work, then overwrite it with the real computed value once the
@@ -833,12 +837,13 @@ export async function runDueSchedules(client: SupabaseClient, credentials: Gmail
       .from("report_schedules")
       .update({ next_run_at: new Date(Date.now() + 5 * 60 * 1000).toISOString() })
       .eq("id", schedule.id)
+      .eq("is_active", true)
       .lte("next_run_at", new Date().toISOString())
-      .select("id")
+      .select("*")
       .maybeSingle();
 
     if (claimError) throw claimError;
-    return Boolean(data);
+    return (data as ReportScheduleRow | null) ?? null;
   }
 
   async function finishRunSafely(
@@ -857,9 +862,9 @@ export async function runDueSchedules(client: SupabaseClient, credentials: Gmail
 
   const results: Array<{ id: string; status: string; error?: string }> = [];
 
-  for (const schedule of (dueSchedules ?? []) as ReportScheduleRow[]) {
-    const claimed = await claimSchedule(schedule);
-    if (!claimed) continue;
+  for (const dueSchedule of (dueSchedules ?? []) as ReportScheduleRow[]) {
+    const schedule = await claimSchedule(dueSchedule);
+    if (!schedule) continue;
 
     try {
       const report = await buildReportForSchedule(client, schedule);

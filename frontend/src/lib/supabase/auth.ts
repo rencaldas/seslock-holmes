@@ -9,6 +9,7 @@
 // antes de mexer aqui — inclui a query de diagnóstico.
 
 import type { AuthError, Session, SupabaseClient } from "@supabase/supabase-js";
+import { clearAdminToken } from "@/lib/supabase/settings";
 
 // Emitido quando uma consulta é recusada por permissão. A trilha é
 // QueryCache.onError (app/providers.tsx) → aqui → SupabaseProvider, que passa
@@ -77,6 +78,10 @@ export async function signInWithPassword(
   return { session: data.session ?? null, error };
 }
 
+// O cache de consultas e a volta da tela de login são tratados no
+// SupabaseProvider, no evento SIGNED_OUT (vale também para logout vindo de
+// outra aba ou de sessão expirada). Aqui só o que é deste navegador.
 export async function signOut(client: SupabaseClient) {
+  clearAdminToken();
   await client.auth.signOut();
 }

@@ -392,8 +392,15 @@ function eventCountSummary(recipient: EmailReportRecipient) {
     .join(" | ");
 }
 
+// Recipient, subject and reason come from email events, i.e. from outside
+// parties. A text cell starting with = + - @ (or tab/CR) is run as a formula
+// by Excel/Sheets, so it gets a leading apostrophe (OWASP CSV injection).
+// Numbers are left alone: a negative count must stay numeric.
+const CSV_FORMULA_PREFIX = /^[=+\-@\t\r]/;
+
 function escapeCsv(value: string | number) {
-  return `"${String(value).replaceAll('"', '""')}"`;
+  const text = typeof value === "string" && CSV_FORMULA_PREFIX.test(value) ? `'${value}` : String(value);
+  return `"${text.replaceAll('"', '""')}"`;
 }
 
 export function emailReportToCsv(report: EmailReport, mode: ReportMode = "full") {

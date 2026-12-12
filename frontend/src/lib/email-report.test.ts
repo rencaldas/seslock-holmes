@@ -164,6 +164,26 @@ describe("email report", () => {
     expect(json.recipients).toHaveLength(2);
   });
 
+  it("neutralises spreadsheet formulas in text cells of the CSV", () => {
+    const report = buildEmailReport(
+      [
+        createEvent({
+          id: "formula",
+          messageId: "formula",
+          recipientEmail: "=HYPERLINK(\"http://evil.example\",\"x\")@example.com",
+          subject: "+cmd|' /C calc'!A0",
+        }),
+      ],
+      { language: "pt-BR", generatedAt: "2026-07-27T12:00:00.000Z" },
+    );
+    const csv = emailReportToCsv(report);
+
+    // The report lowercases emails; what matters is the leading apostrophe.
+    expect(csv).toContain(`"'=hyperlink(""http://evil.example"",""x"")@example.com"`);
+    expect(csv).toContain(`"'+cmd|' /C calc'!A0"`);
+    expect(csv).not.toMatch(/(^|;)"[=+@]/m);
+  });
+
   it("creates a directly downloadable PDF document", async () => {
     const report = buildEmailReport(events, {
       language: "pt-BR",

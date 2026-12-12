@@ -6,7 +6,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DASHBOARD_SHARES_TABLE, type CreateDashboardShareInput, type DashboardShare } from "@/lib/dashboard-shares/types";
 import { hashShareToken } from "@/lib/dashboard-shares/token";
-import { recordAuditEvent } from "@/lib/audit-log/queries";
+
+export class ShareNotUpdatedError extends Error {
+  constructor() {
+    super("O link não foi alterado: ele não existe mais ou você não tem permissão para alterá-lo.");
+    this.name = "ShareNotUpdatedError";
+  }
+}
 
 const SHARE_COLUMNS =
   "id, label, events_table, filters, include_recent_activity, created_at, expires_at, revoked_at, last_accessed_at";
@@ -81,26 +87,22 @@ export async function createDashboardShare(
     .single();
 
   if (error) throw error;
-  const share = rowToShare(data as ShareRow);
-  // Fire-and-forget: chamado do navegador (sem risco de a função congelar
-  // antes de terminar), e recordAuditEvent já trata os próprios erros.
-  void recordAuditEvent(client, {
-    action: "share.created",
-    resourceType: "dashboard_share",
-    resourceId: share.id,
-    metadata: { label: share.label, includeRecentActivity: share.includeRecentActivity },
-  });
-  return share;
+  // O audit log das escritas desta tabela é gravado pelo banco (trigger
+  // dashboard_shares_audit, migration 20261210120000).
+  return rowToShare(data as ShareRow);
 }
 
 export async function revokeDashboardShare(client: SupabaseClient, id: string): Promise<void> {
-  const { error } = await client
+  const { data, error } = await client
     .from(DASHBOARD_SHARES_TABLE)
     .update({ revoked_at: new Date().toISOString() })
-    .eq("id", id);
+    .eq("id", id)
+    .select("id");
 
   if (error) throw error;
-  void recordAuditEvent(client, { action: "share.revoked", resourceType: "dashboard_share", resourceId: id });
+  // O RLS filtra um UPDATE sem permissão para 0 linhas SEM erro: sem esta
+  // checagem a tela diria "revogado" e o link antigo continuaria valendo.
+  if (!data || data.length === 0) throw new ShareNotUpdatedError();
 }
 
 // Gera um token novo para a mesma linha e invalida o antigo de propósito —
@@ -108,8 +110,12 @@ export async function revokeDashboardShare(client: SupabaseClient, id: string): 
 export async function regenerateDashboardShareToken(client: SupabaseClient, id: string, token: string): Promise<void> {
   const tokenHash = await hashShareToken(token);
 
-  const { error } = await client.from(DASHBOARD_SHARES_TABLE).update({ token_hash: tokenHash }).eq("id", id);
+  const { data, error } = await client
+    .from(DASHBOARD_SHARES_TABLE)
+    .update({ token_hash: tokenHash })
+    .eq("id", id)
+    .select("id");
 
   if (error) throw error;
-  void recordAuditEvent(client, { action: "share.link_regenerated", resourceType: "dashboard_share", resourceId: id });
+  if (!data || data.length === 0) throw new ShareNotUpdatedError();
 }
