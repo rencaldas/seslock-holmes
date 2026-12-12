@@ -16,7 +16,7 @@
     "@tanstack/react-query": "^5.101.2",
     "clsx": "^2.1.1",
     "lucide-react": "^0.542.0",
-    "nodemailer": "^9.0.3",
+    "nodemailer": "^10.6.6",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^7.18.2",
